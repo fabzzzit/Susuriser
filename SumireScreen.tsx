@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable,
+  Alert, Animated, KeyboardAvoidingView, Modal, PanResponder, Pressable,
   ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput,
   useColorScheme, useWindowDimensions, View,
 } from 'react-native';
@@ -16,11 +16,10 @@ export type Config = {
 };
 
 type Props = {
-  /** Conectá acá tu motor local. `historial` ya incluye el último mensaje. */
   onSend?: (historial: Mensaje[], modelo: Modelo | 'Automático', config: Config) => Promise<string>;
-  /** Abrí tu selector de archivos y devolvé el nombre del GGUF, o null si se cancela. */
   onImport?: (modelo: Modelo) => Promise<string | null>;
   onRemove?: (modelo: Modelo) => void;
+  onStop?: () => void;
   initialModels?: Partial<Record<Modelo, string>>;
   initialChats?: Chat[];
   onChatsChange?: (chats: Chat[]) => void;
@@ -28,11 +27,10 @@ type Props = {
   onThemeChange?: (tema: Tema) => void;
   initialConfig?: Config;
   onConfigChange?: (config: Config) => void;
-  // 🔹 Nuevo: qué modelo se está importando (o null si ninguno)
   importando?: Modelo | null;
+  progresoImportacion?: number | null;
 };
 
-// Si agregás Quicksand a tu proyecto, poné acá 'Quicksand-Medium'.
 const FONT: string | undefined = undefined;
 
 const TEMAS = {
@@ -45,24 +43,41 @@ const TEMAS = {
 };
 
 const MODELOS: [Modelo, string][] = [
-  ['Inteligencia', 'Razonamiento principal'], ['Código', 'Programación y lógica'],
-  ['Amigable', 'Charla y compañía'], ['Ligero / Router', 'Analiza y decide modelo y modo'],
+  ['Inteligencia', 'Razonamiento principal'],
+  ['Código', 'Programación y lógica'],
+  ['Amigable', 'Charla y compañía'],
+  ['Ligero / Router', 'Analiza y decide modelo y modo'],
 ];
+
 const SUGERENCIAS = [
-  ['✦', 'Explicame algo difícil', 'Paso a paso y simple'], ['⌘', 'Ayudame con código', 'Errores, ideas y lógica'],
-  ['♡', 'Charlemos un rato', 'Contame cómo va todo'], ['◷', 'Organizá mi día', 'Tareas y prioridades'],
+  ['✦', 'Explicame algo difícil', 'Paso a paso y simple'],
+  ['⌘', 'Ayudame con código', 'Errores, ideas y lógica'],
+  ['♡', 'Charlemos un rato', 'Contame cómo va todo'],
+  ['◷', 'Organizá mi día', 'Tareas y prioridades'],
 ];
+
 const CONFIG: Config = {
-  creatividad: 0.7, maxTokens: 512, contexto: 4096,
+  creatividad: 0.7,
+  maxTokens: 256,
+  contexto: 2048,
   instrucciones: 'Sos Sumire, una asistente local. Respondé en español, claro y amable. Si no sabés algo, decilo.',
-  router: true, unModelo: true, bateria: true, historial: true, voz: false,
+  router: true,
+  unModelo: true,
+  bateria: true,
+  historial: true,
+  voz: false,
 };
+
 const NUMEROS = [
-  ['creatividad', 'Creatividad', 0, 1.5, 0.1], ['maxTokens', 'Largo máximo', 128, 2048, 128],
-  ['contexto', 'Memoria de contexto', 1024, 8192, 1024],
+  ['creatividad', 'Creatividad', 0, 1.5, 0.1],
+  ['maxTokens', 'Largo máximo', 128, 1024, 128],
+  ['contexto', 'Memoria de contexto', 1024, 2048, 1024],
 ] as const;
+
 const OPCIONES = [
-  ['router', 'Router automático'], ['unModelo', 'Un modelo cargado a la vez'], ['bateria', 'Ahorro de batería'],
+  ['router', 'Router automático'],
+  ['unModelo', 'Un modelo cargado a la vez'],
+  ['bateria', 'Ahorro de batería'],
   ['historial', 'Guardar historial'],
 ] as const;
 
@@ -90,7 +105,10 @@ export default function SumireScreen(p: Props) {
   useEffect(() => {
     Animated.timing(anim, { toValue: abierto ? 1 : 0, duration: 220, useNativeDriver: true }).start();
   }, [abierto, anim]);
-  useEffect(() => { if (config.historial) p.onChatsChange?.(chats); }, [chats, config.historial]);
+
+  useEffect(() => {
+    if (config.historial) p.onChatsChange?.(chats);
+  }, [chats, config.historial]);
 
   const gesto = useRef(PanResponder.create({
     onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 25 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
@@ -102,6 +120,7 @@ export default function SumireScreen(p: Props) {
     setConfig(nueva);
     p.onConfigChange?.(nueva);
   };
+
   const agregar = (id: string, m: Mensaje) =>
     setChats(cs => cs.map(x => (x.id === id ? { ...x, mensajes: [...x.mensajes, m] } : x)));
 
@@ -109,6 +128,7 @@ export default function SumireScreen(p: Props) {
     const t = entrada.trim();
     if (!t || ocupada) return;
     if (!p.onSend) return Alert.alert('Sumire', 'Falta conectar el motor de IA (onSend).');
+
     const id = actual ?? String(Date.now());
     const msg: Mensaje = { rol: 'user', texto: t };
     if (actual) agregar(id, msg);
@@ -118,17 +138,14 @@ export default function SumireScreen(p: Props) {
     }
     setTexto('');
     setOcupada(true);
+
     try {
       const r = await p.onSend([...mensajes, msg], modo, config);
       agregar(id, { rol: 'sumire', texto: r });
     } catch (e: any) {
-      // 🔹 El error viene con mensaje útil desde App.tsx (TIMEOUT o genérico)
-      console.error('Error en onSend:', e);
       agregar(id, {
         rol: 'sumire',
-        texto: e?.message === 'TIMEOUT'
-          ? '⏱️ La generación tardó demasiado. Probá de nuevo o reducí el largo máximo.'
-          : '❌ No se pudo generar la respuesta.',
+        texto: e?.message ? `❌ ${e.message}` : '❌ No se pudo generar la respuesta.',
       });
     } finally {
       setOcupada(false);
@@ -154,6 +171,7 @@ export default function SumireScreen(p: Props) {
       <Text style={s.iconoTx}>{icono}</Text>
     </Pressable>
   );
+
   const ir = (x: 'modelos' | 'ajustes') => { setAbierto(false); setPagina(x); };
   const nuevo = () => { setActual(null); setAbierto(false); };
   const hora = new Date().getHours();
@@ -169,8 +187,12 @@ export default function SumireScreen(p: Props) {
           {boton('✎', 'Chat nuevo', nuevo)}
         </View>
 
-        <ScrollView ref={lista} contentContainerStyle={s.chat} keyboardShouldPersistTaps="handled"
-          onContentSizeChange={() => lista.current?.scrollToEnd()}>
+        <ScrollView
+          ref={lista}
+          contentContainerStyle={s.chat}
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={() => lista.current?.scrollToEnd()}
+        >
           {mensajes.length === 0 ? (
             <View style={s.inicio}>
               <Text style={s.saludo}>{saludo}</Text>
@@ -178,7 +200,10 @@ export default function SumireScreen(p: Props) {
               {SUGERENCIAS.map(([i, t, d]) => (
                 <Pressable key={t} style={s.item} onPress={() => enviar(t)}>
                   <Text style={s.simbolo}>{i}</Text>
-                  <View style={s.flex}><Text style={s.tx}>{t}</Text><Text style={s.mut}>{d}</Text></View>
+                  <View style={s.flex}>
+                    <Text style={s.tx}>{t}</Text>
+                    <Text style={s.mut}>{d}</Text>
+                  </View>
                 </Pressable>
               ))}
             </View>
@@ -187,12 +212,28 @@ export default function SumireScreen(p: Props) {
               <Text style={s.tx} selectable>{m.texto}</Text>
             </View>
           ))}
-          {ocupada && <Text style={s.mut}>Sumire está pensando…</Text>}
+
+          {ocupada && (
+            <View style={s.pensandoRow}>
+              <Text style={s.mut}>Sumire está pensando…</Text>
+              {p.onStop && (
+                <Pressable style={s.stopBtn} onPress={p.onStop}>
+                  <Text style={[s.tx, s.on]}>■ Detener</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
         </ScrollView>
 
         <View style={s.caja}>
-          <TextInput style={s.input} value={texto} onChangeText={setTexto} multiline
-            placeholder="Escribile a Sumire" placeholderTextColor={c.mut} />
+          <TextInput
+            style={s.input}
+            value={texto}
+            onChangeText={setTexto}
+            multiline
+            placeholder="Escribile a Sumire"
+            placeholderTextColor={c.mut}
+          />
           <View style={s.fila}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {(['Automático', 'Inteligencia', 'Código', 'Amigable'] as const).map(m => (
@@ -201,34 +242,58 @@ export default function SumireScreen(p: Props) {
                 </Pressable>
               ))}
             </ScrollView>
-            <Pressable style={s.enviar} onPress={() => enviar()} disabled={ocupada} accessibilityLabel="Enviar">
-              <Text style={[s.iconoTx, s.on]}>↑</Text>
+            <Pressable
+              style={s.enviar}
+              onPress={() => (ocupada ? p.onStop?.() : enviar())}
+              accessibilityLabel={ocupada ? 'Detener' : 'Enviar'}
+            >
+              <Text style={[s.iconoTx, s.on]}>{ocupada ? '■' : '↑'}</Text>
             </Pressable>
           </View>
         </View>
       </KeyboardAvoidingView>
 
       {abierto && <Pressable style={s.velo} onPress={() => setAbierto(false)} />}
-      <Animated.View {...gesto.panHandlers} style={[s.lado, { width: ancho,
-        transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [-ancho, 0] }) }] }]}>
-        <Pressable style={s.btn} onPress={nuevo}><Text style={[s.tx, s.on]}>✎ Chat nuevo</Text></Pressable>
-        <TextInput style={s.buscar} value={busqueda} onChangeText={setBusqueda}
-          placeholder="Buscar chats" placeholderTextColor={c.mut} />
+      <Animated.View
+        {...gesto.panHandlers}
+        style={[s.lado, {
+          width: ancho,
+          transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [-ancho, 0] }) }],
+        }]}
+      >
+        <Pressable style={s.btn} onPress={nuevo}>
+          <Text style={[s.tx, s.on]}>✎ Chat nuevo</Text>
+        </Pressable>
+        <TextInput
+          style={s.buscar}
+          value={busqueda}
+          onChangeText={setBusqueda}
+          placeholder="Buscar chats"
+          placeholderTextColor={c.mut}
+        />
         <ScrollView style={s.flex}>
           {chats.length === 0 && <Text style={s.mut}>Todavía no hay chats.</Text>}
           {chats.filter(x => x.titulo.toLowerCase().includes(busqueda.toLowerCase())).map(x => (
-            <Pressable key={x.id} style={s.link} onPress={() => { setActual(x.id); setAbierto(false); }}
+            <Pressable
+              key={x.id}
+              style={s.link}
+              onPress={() => { setActual(x.id); setAbierto(false); }}
               onLongPress={() => Alert.alert('Borrar chat', x.titulo, [
                 { text: 'Cancelar' },
                 { text: 'Borrar este', onPress: () => { setChats(cs => cs.filter(y => y.id !== x.id)); if (actual === x.id) setActual(null); } },
                 { text: 'Borrar todos', style: 'destructive', onPress: () => { setChats([]); setActual(null); } },
-              ])}>
+              ])}
+            >
               <Text style={s.tx} numberOfLines={1}>{x.titulo}</Text>
             </Pressable>
           ))}
         </ScrollView>
-        <Pressable style={s.link} onPress={() => ir('modelos')}><Text style={s.tx}>◈ Modelos</Text></Pressable>
-        <Pressable style={s.link} onPress={() => ir('ajustes')}><Text style={s.tx}>⚙ Configuración</Text></Pressable>
+        <Pressable style={s.link} onPress={() => ir('modelos')}>
+          <Text style={s.tx}>◈ Modelos</Text>
+        </Pressable>
+        <Pressable style={s.link} onPress={() => ir('ajustes')}>
+          <Text style={s.tx}>⚙ Configuración</Text>
+        </Pressable>
       </Animated.View>
 
       <Modal visible={pagina !== null} animationType="slide" onRequestClose={() => setPagina(null)}>
@@ -240,22 +305,25 @@ export default function SumireScreen(p: Props) {
           </View>
           <ScrollView contentContainerStyle={s.pag}>
             {pagina === 'modelos' ? MODELOS.map(([m, d]) => {
-              // 🔹 Estado de importación por fila
               const importandoEste = p.importando === m;
               const cargado = !!modelos[m];
+              const bloqueado = !!p.importando;
+              const porcentaje = p.progresoImportacion != null ? Math.round(p.progresoImportacion) : 0;
               return (
                 <View key={m} style={s.item}>
                   <View style={s.flex}>
                     <Text style={s.tx}>{m}</Text>
                     <Text style={s.mut}>{d}</Text>
                     <Text style={s.mut} numberOfLines={1}>
-                      {importandoEste ? '⏳ Importando archivo…' : (modelos[m] ?? 'Sin importar')}
+                      {importandoEste
+                        ? `⏳ Importando… ${porcentaje}%`
+                        : (modelos[m] ?? 'Sin importar')}
                     </Text>
                   </View>
                   <Pressable
-                    style={[s.btn, importandoEste && s.btnDis]}
+                    style={[s.btn, bloqueado && s.btnDis]}
                     onPress={() => importar(m)}
-                    disabled={importandoEste}
+                    disabled={bloqueado}
                   >
                     <Text style={[s.tx, s.on]}>
                       {importandoEste ? '⏳' : (cargado ? 'Quitar' : '＋ Importar')}
@@ -270,8 +338,11 @@ export default function SumireScreen(p: Props) {
                   {(['auto', 'noche', 'dia', 'amoled', 'rosa', 'oceano', 'matcha'] as Tema[]).map(k => {
                     const t = TEMAS[k === 'auto' ? (oscuro ? 'noche' : 'dia') : k];
                     return (
-                      <Pressable key={k} style={[s.tema, { backgroundColor: t.bg }, tema === k && s.temaOn]}
-                        onPress={() => { setTema(k); p.onThemeChange?.(k); }}>
+                      <Pressable
+                        key={k}
+                        style={[s.tema, { backgroundColor: t.bg }, tema === k && s.temaOn]}
+                        onPress={() => { setTema(k); p.onThemeChange?.(k); }}
+                      >
                         <View style={[s.muestra, { backgroundColor: t.card }]} />
                         <View style={[s.muestra, { backgroundColor: t.ac, alignSelf: 'flex-end' }]} />
                         <Text style={[s.temaTx, { color: t.tx }]}>{k === 'auto' ? 'Automático' : t.nombre}</Text>
@@ -279,25 +350,40 @@ export default function SumireScreen(p: Props) {
                     );
                   })}
                 </View>
+
                 {NUMEROS.map(([k, n, min, max, paso]) => {
-                  const mover = (d: number) => cambiar({ [k]: Math.round(Math.min(max, Math.max(min, config[k] + d)) * 10) / 10 });
+                  const mover = (d: number) =>
+                    cambiar({ [k]: Math.round(Math.min(max, Math.max(min, config[k] + d)) * 10) / 10 });
                   return (
                     <View key={k} style={s.item}>
-                      <View style={s.flex}><Text style={s.tx}>{n}</Text><Text style={s.mut}>{config[k]}</Text></View>
+                      <View style={s.flex}>
+                        <Text style={s.tx}>{n}</Text>
+                        <Text style={s.mut}>{config[k]}</Text>
+                      </View>
                       {boton('−', `Bajar ${n}`, () => mover(-paso))}
                       {boton('＋', `Subir ${n}`, () => mover(paso))}
                     </View>
                   );
                 })}
+
                 {OPCIONES.map(([k, n]) => (
                   <View key={k} style={s.item}>
                     <Text style={[s.tx, s.flex]}>{n}</Text>
-                    <Switch value={config[k]} onValueChange={v => cambiar({ [k]: v })} trackColor={{ true: c.ac, false: c.card }} />
+                    <Switch
+                      value={config[k]}
+                      onValueChange={v => cambiar({ [k]: v })}
+                      trackColor={{ true: c.ac, false: c.card }}
+                    />
                   </View>
                 ))}
+
                 <Text style={s.mut}>Instrucciones para Sumire</Text>
-                <TextInput style={s.buscar} multiline value={config.instrucciones}
-                  onChangeText={v => cambiar({ instrucciones: v })} />
+                <TextInput
+                  style={s.buscar}
+                  multiline
+                  value={config.instrucciones}
+                  onChangeText={v => cambiar({ instrucciones: v })}
+                />
               </>
             )}
           </ScrollView>
@@ -326,6 +412,8 @@ const estilos = (c: (typeof TEMAS)['noche']) => StyleSheet.create({
   burbuja: { maxWidth: '85%', paddingHorizontal: 16, paddingVertical: 11, borderRadius: 20 },
   mia: { alignSelf: 'flex-end', backgroundColor: c.card, borderBottomRightRadius: 6 },
   suya: { alignSelf: 'flex-start', backgroundColor: c.panel, borderWidth: 1, borderColor: c.card, borderBottomLeftRadius: 6 },
+  pensandoRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
+  stopBtn: { backgroundColor: c.ac, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 },
   caja: { margin: 12, padding: 8, borderRadius: 28, backgroundColor: c.panel, borderWidth: 1, borderColor: c.card },
   input: { color: c.tx, fontSize: 15, maxHeight: 120, paddingHorizontal: 10, fontFamily: FONT },
   fila: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -335,7 +423,6 @@ const estilos = (c: (typeof TEMAS)['noche']) => StyleSheet.create({
   velo: { ...StyleSheet.absoluteFillObject, backgroundColor: '#0008' },
   lado: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: c.panel, padding: 12, paddingTop: 48, gap: 8 },
   btn: { backgroundColor: c.ac, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10 },
-  // 🔹 Botón deshabilitado durante importación
   btnDis: { opacity: 0.5 },
   buscar: { backgroundColor: c.card, color: c.tx, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, fontFamily: FONT },
   link: { padding: 12, borderRadius: 14 },
