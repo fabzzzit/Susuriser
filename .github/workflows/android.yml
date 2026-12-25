@@ -1,0 +1,125 @@
+name: APK Sumire
+on:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+
+      - name: Crear proyecto base
+        run: npx --yes @react-native-community/cli@20.0.0 init Sumire --version 0.83.1 --directory build --pm npm --skip-install --skip-git-init --install-pods false
+
+      - name: Copiar Sumire e instalar
+        run: |
+          cp App.tsx SumireScreen.tsx build/
+          cd build
+          npm install
+          npm install llama.rn@0.12.9 @react-native-documents/picker@12.1.0 @react-native-async-storage/async-storage@2.2.0
+
+      - name: Copiar icon.svg al proyecto
+        run: cp icon.svg build/icon.svg
+
+      - name: Generar iconos Android desde icon.svg
+        run: |
+          cd build
+          npm install --no-save sharp@0.33.5
+          node - <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const sharp = require('sharp');
+
+          const svgPath = path.resolve('icon.svg');
+          const resDir = path.resolve('android/app/src/main/res');
+          const densities = [
+            ['mdpi', 1],
+            ['hdpi', 1.5],
+            ['xhdpi', 2],
+            ['xxhdpi', 3],
+            ['xxxhdpi', 4],
+          ];
+
+          const renderIcon = async (size, paddingRatio = 0) => {
+            const inner = Math.max(1, Math.round(size * (1 - paddingRatio * 2)));
+            const iconBuf = await sharp(svgPath, { density: 384 })
+              .resize(inner, inner, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+              .png()
+              .toBuffer();
+            if (inner === size) return iconBuf;
+            const pad = Math.floor((size - inner) / 2);
+            return sharp({
+              create: { width: size, height: size, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+            })
+              .composite([{ input: iconBuf, top: pad, left: pad }])
+              .png()
+              .toBuffer();
+          };
+
+          (async () => {
+            for (const [name, scale] of densities) {
+              const dir = path.join(resDir, `mipmap-${name}`);
+              fs.mkdirSync(dir, { recursive: true });
+
+              const legacySize = Math.round(48 * scale);
+              const legacy = await renderIcon(legacySize, 0);
+              fs.writeFileSync(path.join(dir, 'ic_launcher.png'), legacy);
+
+              const roundSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${legacySize}" height="${legacySize}"><circle cx="${legacySize / 2}" cy="${legacySize / 2}" r="${legacySize / 2}" fill="white"/></svg>`;
+              const rounded = await sharp(legacy)
+                .composite([{ input: Buffer.from(roundSvg), blend: 'dest-in' }])
+                .png()
+                .toBuffer();
+              fs.writeFileSync(path.join(dir, 'ic_launcher_round.png'), rounded);
+
+              const fgSize = Math.round(108 * scale);
+              const fg = await renderIcon(fgSize, 0.19);
+              fs.writeFileSync(path.join(dir, 'ic_launcher_foreground.png'), fg);
+            }
+
+            const anydpi = path.join(resDir, 'mipmap-anydpi-v26');
+            fs.mkdirSync(anydpi, { recursive: true });
+            const adaptiveXml = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>
+`;
+            fs.writeFileSync(path.join(anydpi, 'ic_launcher.xml'), adaptiveXml);
+            fs.writeFileSync(path.join(anydpi, 'ic_launcher_round.xml'), adaptiveXml);
+
+            const valuesDir = path.join(resDir, 'values');
+            fs.mkdirSync(valuesDir, { recursive: true });
+            const colorsFile = path.join(valuesDir, 'colors.xml');
+            let colors = fs.existsSync(colorsFile)
+              ? fs.readFileSync(colorsFile, 'utf8')
+              : '<resources>\n</resources>\n';
+            if (!colors.includes('ic_launcher_background')) {
+              colors = colors.replace(
+                '</resources>',
+                '    <color name="ic_launcher_background">#100E1C</color>\n</resources>',
+              );
+              fs.writeFileSync(colorsFile, colors);
+            }
+
+            console.log('✅ Iconos generados correctamente');
+          })().catch(e => {
+            console.error(e);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Compilar
+        run: cd build/android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sumire-apk
+          path: build/android/app/build/outputs/apk/release/app-release.apk
