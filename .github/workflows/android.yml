@@ -24,8 +24,35 @@ jobs:
           npm install
           npm install llama.rn@0.12.9 @react-native-documents/picker@12.1.0 @react-native-async-storage/async-storage@2.2.0
 
-      - name: Copiar icon.svg al proyecto
-        run: cp icon.svg build/icon.svg
+      - name: Copiar y normalizar icon.svg a 108x108
+        run: |
+          cp icon.svg build/icon.svg
+          cd build
+          node -e '
+            const fs = require("fs");
+            let svg = fs.readFileSync("icon.svg", "utf8");
+            const svgTagMatch = svg.match(/<svg\b[^>]*>/i);
+            if (!svgTagMatch) { console.error("SVG inválido: falta etiqueta <svg>"); process.exit(1); }
+            let tag = svgTagMatch[0];
+
+            const viewBoxMatch = tag.match(/viewBox\s*=\s*["\x27]([^"\x27]+)["\x27]/i);
+            const wMatch = tag.match(/\bwidth\s*=\s*["\x27]([0-9.]+)(?:px)?["\x27]/i);
+            const hMatch = tag.match(/\bheight\s*=\s*["\x27]([0-9.]+)(?:px)?["\x27]/i);
+
+            const vb = viewBoxMatch
+              ? viewBoxMatch[1].trim()
+              : (wMatch && hMatch ? `0 0 ${wMatch[1]} ${hMatch[1]}` : "0 0 108 108");
+
+            tag = tag
+              .replace(/\s+width\s*=\s*["\x27][^"\x27]*["\x27]/gi, "")
+              .replace(/\s+height\s*=\s*["\x27][^"\x27]*["\x27]/gi, "")
+              .replace(/\s+viewBox\s*=\s*["\x27][^"\x27]*["\x27]/gi, "");
+
+            tag = tag.replace(/<svg\b/i, `<svg width="108" height="108" viewBox="${vb}"`);
+            svg = svg.replace(svgTagMatch[0], tag);
+            fs.writeFileSync("icon.svg", svg, "utf8");
+            console.log("✅ icon.svg normalizado: width=108, height=108, viewBox=" + vb);
+          '
 
       - name: Generar iconos de Android
         run: |
