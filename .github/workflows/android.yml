@@ -1,12 +1,16 @@
 name: APK Sumire
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
+
 jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
 
@@ -20,14 +24,13 @@ jobs:
           npm install
           npm install llama.rn@0.12.9 @react-native-documents/picker@12.1.0 @react-native-async-storage/async-storage@2.2.0
 
-      # 🔹 Iconos personalizados desde icon.svg (raíz del repo)
       - name: Copiar icon.svg al proyecto
         run: cp icon.svg build/icon.svg
 
       - name: Generar iconos de Android
         run: |
           cd build
-          npx --yes react-native-svg-app-icon --platforms android --icon ./icon.svg
+          npx --yes react-native-svg-app-icon --platforms android
 
       - name: Compilar
         run: cd build/android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
