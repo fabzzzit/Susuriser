@@ -28,6 +28,8 @@ type Props = {
   onThemeChange?: (tema: Tema) => void;
   initialConfig?: Config;
   onConfigChange?: (config: Config) => void;
+  // 🔹 Nuevo: qué modelo se está importando (o null si ninguno)
+  importando?: Modelo | null;
 };
 
 // Si agregás Quicksand a tu proyecto, poné acá 'Quicksand-Medium'.
@@ -119,8 +121,15 @@ export default function SumireScreen(p: Props) {
     try {
       const r = await p.onSend([...mensajes, msg], modo, config);
       agregar(id, { rol: 'sumire', texto: r });
-    } catch {
-      Alert.alert('Sumire', 'No se pudo generar la respuesta.');
+    } catch (e: any) {
+      // 🔹 El error viene con mensaje útil desde App.tsx (TIMEOUT o genérico)
+      console.error('Error en onSend:', e);
+      agregar(id, {
+        rol: 'sumire',
+        texto: e?.message === 'TIMEOUT'
+          ? '⏱️ La generación tardó demasiado. Probá de nuevo o reducí el largo máximo.'
+          : '❌ No se pudo generar la respuesta.',
+      });
     } finally {
       setOcupada(false);
     }
@@ -230,17 +239,31 @@ export default function SumireScreen(p: Props) {
             <View style={s.icono} />
           </View>
           <ScrollView contentContainerStyle={s.pag}>
-            {pagina === 'modelos' ? MODELOS.map(([m, d]) => (
-              <View key={m} style={s.item}>
-                <View style={s.flex}>
-                  <Text style={s.tx}>{m}</Text><Text style={s.mut}>{d}</Text>
-                  <Text style={s.mut}>{modelos[m] ?? 'Sin importar'}</Text>
+            {pagina === 'modelos' ? MODELOS.map(([m, d]) => {
+              // 🔹 Estado de importación por fila
+              const importandoEste = p.importando === m;
+              const cargado = !!modelos[m];
+              return (
+                <View key={m} style={s.item}>
+                  <View style={s.flex}>
+                    <Text style={s.tx}>{m}</Text>
+                    <Text style={s.mut}>{d}</Text>
+                    <Text style={s.mut} numberOfLines={1}>
+                      {importandoEste ? '⏳ Importando archivo…' : (modelos[m] ?? 'Sin importar')}
+                    </Text>
+                  </View>
+                  <Pressable
+                    style={[s.btn, importandoEste && s.btnDis]}
+                    onPress={() => importar(m)}
+                    disabled={importandoEste}
+                  >
+                    <Text style={[s.tx, s.on]}>
+                      {importandoEste ? '⏳' : (cargado ? 'Quitar' : '＋ Importar')}
+                    </Text>
+                  </Pressable>
                 </View>
-                <Pressable style={s.btn} onPress={() => importar(m)}>
-                  <Text style={[s.tx, s.on]}>{modelos[m] ? 'Quitar' : '＋ Importar'}</Text>
-                </Pressable>
-              </View>
-            )) : (
+              );
+            }) : (
               <>
                 <Text style={s.mut}>Tema</Text>
                 <View style={s.temas}>
@@ -285,7 +308,7 @@ export default function SumireScreen(p: Props) {
 }
 
 const estilos = (c: (typeof TEMAS)['noche']) => StyleSheet.create({
-  root: { flex: 1, backgroundColor: c.bg, },
+  root: { flex: 1, backgroundColor: c.bg },
   flex: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', padding: 12 },
   titulo: { flex: 1, textAlign: 'center', color: c.tx, fontSize: 18, fontWeight: '700', fontFamily: FONT },
@@ -312,6 +335,8 @@ const estilos = (c: (typeof TEMAS)['noche']) => StyleSheet.create({
   velo: { ...StyleSheet.absoluteFillObject, backgroundColor: '#0008' },
   lado: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: c.panel, padding: 12, paddingTop: 48, gap: 8 },
   btn: { backgroundColor: c.ac, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10 },
+  // 🔹 Botón deshabilitado durante importación
+  btnDis: { opacity: 0.5 },
   buscar: { backgroundColor: c.card, color: c.tx, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, fontFamily: FONT },
   link: { padding: 12, borderRadius: 14 },
   pag: { padding: 16, gap: 10 },
