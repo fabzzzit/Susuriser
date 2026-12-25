@@ -5,6 +5,7 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -24,40 +25,96 @@ jobs:
           npm install
           npm install llama.rn@0.12.9 @react-native-documents/picker@12.1.0 @react-native-async-storage/async-storage@2.2.0
 
-      - name: Copiar y normalizar icon.svg a 108x108
-        run: |
-          cp icon.svg build/icon.svg
-          cd build
-          node -e '
-            const fs = require("fs");
-            let svg = fs.readFileSync("icon.svg", "utf8");
-            const svgTagMatch = svg.match(/<svg\b[^>]*>/i);
-            if (!svgTagMatch) { console.error("SVG inválido: falta etiqueta <svg>"); process.exit(1); }
-            let tag = svgTagMatch[0];
+      - name: Copiar icon.svg al proyecto
+        run: cp icon.svg build/icon.svg
 
-            const viewBoxMatch = tag.match(/viewBox\s*=\s*["\x27]([^"\x27]+)["\x27]/i);
-            const wMatch = tag.match(/\bwidth\s*=\s*["\x27]([0-9.]+)(?:px)?["\x27]/i);
-            const hMatch = tag.match(/\bheight\s*=\s*["\x27]([0-9.]+)(?:px)?["\x27]/i);
-
-            const vb = viewBoxMatch
-              ? viewBoxMatch[1].trim()
-              : (wMatch && hMatch ? `0 0 ${wMatch[1]} ${hMatch[1]}` : "0 0 108 108");
-
-            tag = tag
-              .replace(/\s+width\s*=\s*["\x27][^"\x27]*["\x27]/gi, "")
-              .replace(/\s+height\s*=\s*["\x27][^"\x27]*["\x27]/gi, "")
-              .replace(/\s+viewBox\s*=\s*["\x27][^"\x27]*["\x27]/gi, "");
-
-            tag = tag.replace(/<svg\b/i, `<svg width="108" height="108" viewBox="${vb}"`);
-            svg = svg.replace(svgTagMatch[0], tag);
-            fs.writeFileSync("icon.svg", svg, "utf8");
-            console.log("✅ icon.svg normalizado: width=108, height=108, viewBox=" + vb);
-          '
-
-      - name: Generar iconos de Android
+      - name: Generar iconos Android desde icon.svg
         run: |
           cd build
-          npx --yes react-native-svg-app-icon --platforms android
+          npm install --no-save sharp@0.33.5
+          node - <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const sharp = require('sharp');
+
+          const svgPath = path.resolve('icon.svg');
+          const resDir = path.resolve('android/app/src/main/res');
+          const densities = [
+            ['mdpi', 1],
+            ['hdpi', 1.5],
+            ['xhdpi', 2],
+            ['xxhdpi', 3],
+            ['xxxhdpi', 4],
+          ];
+
+          const renderIcon = async (size, paddingRatio = 0) => {
+            const inner = Math.max(1, Math.round(size * (1 - paddingRatio * 2)));
+            const iconBuf = await sharp(svgPath, { density: 384 })
+              .resize(inner, inner, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+              .png()
+              .toBuffer();
+            if (inner === size) return iconBuf;
+            const pad = Math.floor((size - inner) / 2);
+            return sharp({
+              create: { width: size, height: size, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+            })
+              .composite([{ input: iconBuf, top: pad, left: pad }])
+              .png()
+              .toBuffer();
+          };
+
+          (async () => {
+            for (const [name, scale] of densities) {
+              const dir = path.join(resDir, `mipmap-${name}`);
+              fs.mkdirSync(dir, { recursive: true });
+
+              const legacySize = Math.round(48 * scale);
+              const legacy = await renderIcon(legacySize, 0);
+              fs.writeFileSync(path.join(dir, 'ic_launcher.png'), legacy);
+
+              const roundSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${legacySize}" height="${legacySize}"><circle cx="${legacySize / 2}" cy="${legacySize / 2}" r="${legacySize / 2}" fill="white"/></svg>`;
+              const rounded = await sharp(legacy)
+                .composite([{ input: Buffer.from(roundSvg), blend: 'dest-in' }])
+                .png()
+                .toBuffer();
+              fs.writeFileSync(path.join(dir, 'ic_launcher_round.png'), rounded);
+
+              const fgSize = Math.round(108 * scale);
+              const fg = await renderIcon(fgSize, 0.19);
+              fs.writeFileSync(path.join(dir, 'ic_launcher_foreground.png'), fg);
+            }
+
+            const anydpi = path.join(resDir, 'mipmap-anydpi-v26');
+            fs.mkdirSync(anydpi, { recursive: true });
+            const adaptiveXml = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>
+`;
+            fs.writeFileSync(path.join(anydpi, 'ic_launcher.xml'), adaptiveXml);
+            fs.writeFileSync(path.join(anydpi, 'ic_launcher_round.xml'), adaptiveXml);
+
+            const valuesDir = path.join(resDir, 'values');
+            fs.mkdirSync(valuesDir, { recursive: true });
+            const colorsFile = path.join(valuesDir, 'colors.xml');
+            let colors = fs.existsSync(colorsFile)
+              ? fs.readFileSync(colorsFile, 'utf8')
+              : '<resources>\n</resources>\n';
+            if (!colors.includes('ic_launcher_background')) {
+              colors = colors.replace(
+                '</resources>',
+                '    <color name="ic_launcher_background">#100E1C</color>\n</resources>',
+              );
+              fs.writeFileSync(colorsFile, colors);
+            }
+
+            console.log('✅ Iconos generados correctamente');
+          })().catch(e => {
+            console.error(e);
+            process.exit(1);
+          });
+          NODE
 
       - name: Compilar
         run: cd build/android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
