@@ -22,7 +22,7 @@ jobs:
         run: npx --yes @react-native-community/cli@20.0.0 init Sumire --version 0.83.1 --directory build --pm npm --skip-install --skip-git-init --install-pods false
       - name: Copiar Sumire e instalar
         run: |
-          cp App.tsx SumireScreen.tsx calc.ts saber.ts acciones.ts memoria.ts clima.ts voz.ts build/
+          cp App.tsx SumireScreen.tsx calc.ts saber.ts acciones.ts memoria.ts clima.ts voz.ts ordenes.ts build/
           cd build
           npm install
           npm install llama.rn@0.12.9 @react-native-documents/picker@12.1.0 @react-native-async-storage/async-storage@2.2.0 @dr.pogodin/react-native-fs@2.36.2
@@ -44,7 +44,7 @@ jobs:
           cp SumireModule.kt $A/java/com/sumire/
           sed -i 's|// add(MyReactNativePackage())|add(SumirePackage())|' $A/java/com/sumire/MainApplication.kt
           grep -q 'add(SumirePackage())' $A/java/com/sumire/MainApplication.kt
-          sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />\n    <queries>\n      <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>\n      <intent><action android:name="android.speech.RecognitionService" /></intent>\n      <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>\n    </queries>\n    <application|' $A/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.READ_CONTACTS" />\n    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />\n    <queries>\n      <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>\n      <intent><action android:name="android.speech.RecognitionService" /></intent>\n      <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>\n    </queries>\n    <application|' $A/AndroidManifest.xml
       - name: Compilar
         run: cd build/android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
       - uses: actions/upload-artifact@v4
