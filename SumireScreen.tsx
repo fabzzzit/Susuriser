@@ -6,6 +6,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { callar, escuchar, hablar, permisoMicrofono } from './voz';
+import { borrarMemoria } from './saber';
 
 export type Modelo = 'Inteligencia' | 'Código' | 'Amigable' | 'Ligero / Router';
 export type Mensaje = { rol: 'user' | 'sumire'; texto: string };
@@ -13,7 +14,7 @@ export type Chat = { id: string; titulo: string; mensajes: Mensaje[] };
 export type Tema = 'auto' | 'noche' | 'dia' | 'amoled' | 'rosa' | 'oceano' | 'matcha';
 export type Config = {
   creatividad: number; maxTokens: number; contexto: number; instrucciones: string;
-  router: boolean; unModelo: boolean; bateria: boolean; historial: boolean; voz: boolean;
+  router: boolean; routerModelo?: boolean; unModelo: boolean; bateria: boolean; historial: boolean; voz: boolean;
 };
 
 type Props = {
@@ -62,7 +63,7 @@ const NUMEROS = [
   ['contexto', 'Memoria de contexto', 1024, 8192, 1024],
 ] as const;
 const OPCIONES = [
-  ['router', 'Router automático'], ['unModelo', 'Un modelo cargado a la vez'],
+  ['routerModelo', 'Router con modelo Ligero (más lento)'], ['unModelo', 'Un modelo cargado a la vez'],
   ['historial', 'Guardar historial'],
 ] as const;
 
@@ -92,6 +93,7 @@ export default function SumireScreen(p: Props) {
   const [importando, setImportando] = useState<Modelo | null>(null);
   const [llamada, setLlamada] = useState(false);
   const enLlamada = useRef(false);
+  const llamarRef = useRef(() => {});
   const enviarRef = useRef<(t: string) => Promise<string | void>>(async () => {});
   const lista = useRef<ScrollView>(null);
   const anim = useRef(new Animated.Value(0)).current;
@@ -118,6 +120,7 @@ export default function SumireScreen(p: Props) {
   const enviar = async (entrada = texto) => {
     const t = entrada.trim();
     if (!t || ocupada) return;
+    if (enLlamada.current && /^(colgar|cort[aá])$/i.test(t)) { setTexto(''); return colgar(); }
     if (!p.onSend) return Alert.alert('Sumire', 'Falta conectar el motor de IA (onSend).');
     const id = actual ?? String(Date.now());
     const msg: Mensaje = { rol: 'user', texto: t };
@@ -130,7 +133,11 @@ export default function SumireScreen(p: Props) {
     setOcupada(true);
     setVivo({ parcial: '', estado: 'Preparando…' });
     try {
-      const r = await p.onSend([...mensajes, msg], modo, config, (parcial, estado) => setVivo({ parcial, estado }));
+      let r = await p.onSend([...mensajes, msg], modo, config, (parcial, estado) => setVivo({ parcial, estado }));
+      if (r === '__LLAMADA__') {
+        r = 'Dale, te escucho. Decí "colgar" para terminar.';
+        if (!enLlamada.current) setTimeout(() => llamarRef.current(), 600);
+      }
       agregar(id, { rol: 'sumire', texto: r });
       return r;
     } catch (e: any) {
@@ -160,6 +167,8 @@ export default function SumireScreen(p: Props) {
     }
     if (enLlamada.current) colgar();
   };
+
+  llamarRef.current = llamar;
 
   const importar = async (m: Modelo) => {
     if (modelos[m]) {
@@ -196,7 +205,6 @@ export default function SumireScreen(p: Props) {
         <View style={s.header}>
           {boton('☰', 'Chats', () => setAbierto(true))}
           <Text style={s.titulo}>{llamada ? 'En llamada…' : 'Sumire'}</Text>
-          {boton(llamada ? '✖' : '🎙', llamada ? 'Colgar' : 'Llamar', llamar)}
           {boton('✎', 'Chat nuevo', nuevo)}
         </View>
 
@@ -315,9 +323,13 @@ export default function SumireScreen(p: Props) {
                 {OPCIONES.map(([k, n]) => (
                   <View key={k} style={s.item}>
                     <Text style={[s.tx, s.flex]}>{n}</Text>
-                    <Switch value={config[k]} onValueChange={v => cambiar({ [k]: v })} trackColor={{ true: c.ac, false: c.card }} />
+                    <Switch value={!!config[k]} onValueChange={v => cambiar({ [k]: v })} trackColor={{ true: c.ac, false: c.card }} />
                   </View>
                 ))}
+                <Pressable style={s.btn} onPress={() => Alert.alert('Borrar memoria', 'Se borra lo que sabe de vos y lo aprendido.', [
+                  { text: 'Cancelar' },
+                  { text: 'Borrar', style: 'destructive', onPress: () => { borrarMemoria(); } },
+                ])}><Text style={[s.tx, s.on]}>Borrar memoria</Text></Pressable>
                 <Text style={s.mut}>Instrucciones para Sumire</Text>
                 <TextInput style={s.buscar} multiline value={config.instrucciones}
                   onChangeText={v => cambiar({ instrucciones: v })} />

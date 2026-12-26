@@ -67,7 +67,7 @@ export async function responderConSaber(texto: string): Promise<string | null> {
     const todos = await leer<Saber>('aprendizajes');
     const s = todos.find(x => norm(x.tema).split(/\W+/).some(w => w.length > 3 && norm(texto).includes(w))) ?? todos.find(x => ultimo && norm(x.tema).includes(norm(ultimo)));
     const respuesta = s && edad(s);
-    if (respuesta) return respuesta;
+    if (respuesta) return null;
   }
   // "buscá de él", "buscalo en internet": se refiere a lo último que se preguntó.
   const seguimiento = /(busc|investig|fijate)/i.test(texto) && /(de [eé]l|de ella|sobre [eé]l|sobre eso|busc[aá]lo|hay internet)/i.test(texto);
@@ -76,16 +76,15 @@ export async function responderConSaber(texto: string): Promise<string | null> {
     : texto.match(/^\s*(?:(?:sab[eé]s |sabes )?(?:qui[eé]n (?:es|fue|era)|qu[eé] (?:es|fue|son))|investig[aá]|busc[aá])\s+([^?]+)\??\s*$/i)?.[1]?.replace(/\s+en internet.*$/i, '').trim();
   if (!tema || /^(mi|tu|yo|lo que|esto|eso)\b/i.test(tema)) return null;
   await AsyncStorage.setItem('ultimo', tema);
-  const sabido = (await leer<Saber>('aprendizajes')).find(x => norm(x.tema).includes(norm(tema)));
-  if (sabido) return `${sabido.resumen}\n\n(Wikipedia: ${sabido.tema})`;
-  try {
-    const s = await aprender(tema);
-    return s ? `${s.resumen}\n\n(Wikipedia: ${s.tema}. Lo guardé en aprendizajes.)` : 'No lo sé, y no encontré nada claro en Wikipedia.';
-  } catch (e: any) {
-    const p = (await leer<string>('pendientes')).filter(x => x !== tema);
-    await escribir('pendientes', [...p, tema]);
-    return `No pude conectarme a Wikipedia (${e?.message ?? e}). Lo anoté para buscarlo después.`;
+  // Solo busca y guarda: la respuesta la escribe el modelo con esa información.
+  const ya = (await leer<Saber>('aprendizajes')).some(x => norm(x.tema).includes(norm(tema)));
+  if (!ya) {
+    try { await aprender(tema); } catch {
+      const p = (await leer<string>('pendientes')).filter(x => x !== tema);
+      await escribir('pendientes', [...p, tema]);
+    }
   }
+  return null;
 }
 
 export async function buscarPendientes() {
@@ -104,6 +103,12 @@ export async function contexto(): Promise<string> {
 /** Lo aprendido sobre el tema del mensaje. Va junto a la pregunta. */
 export async function aprendido(pregunta: string): Promise<Saber | undefined> {
   const palabras = norm(pregunta).split(/\W+/);
-  return (await leer<Saber>('aprendizajes'))
+  const ultimo = await AsyncStorage.getItem('ultimo');
+  const todos = await leer<Saber>('aprendizajes');
+  const s = /\b(edad|a[nñ]os|[eé]l|ella)\b/i.test(pregunta) && !todos.some(x => norm(pregunta).includes(norm(x.tema)))
+    ? todos.find(x => x.tema === ultimo) : todos
     .filter(x => norm(x.tema).split(/\W+/).some(w => w.length > 3 && palabras.includes(w))).slice(-1)[0];
+  return s && { tema: s.tema, resumen: `${edad(s) ?? ''} ${s.resumen}` };
 }
+
+export const borrarMemoria = () => AsyncStorage.multiRemove(['memoria', 'memoria2', 'aprendizajes', 'pendientes', 'ultimo']);

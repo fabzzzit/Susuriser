@@ -34,6 +34,17 @@ class SumireModule(private val c: ReactApplicationContext) : ReactContextBaseJav
     p.resolve(lista)
   }
 
+  @ReactMethod fun contactos(p: Promise) = try {
+    val d = android.provider.ContactsContract.Data.CONTENT_URI
+    val lista = Arguments.createArray()
+    c.contentResolver.query(d, arrayOf("display_name", "data1"), "mimetype = ?",
+      arrayOf("vnd.android.cursor.item/vnd.com.whatsapp.profile"), null)?.use {
+      while (it.moveToNext()) lista.pushArray(Arguments.createArray().apply {
+        pushString(it.getString(0) ?: ""); pushString((it.getString(1) ?: "").substringBefore("@")) })
+    }
+    p.resolve(lista)
+  } catch (e: Exception) { p.reject(e) }
+
   @ReactMethod fun abrir(paquete: String, p: Promise) {
     val i = c.packageManager.getLaunchIntentForPackage(paquete)
     if (i == null) p.resolve(false) else lanzar(i, p)

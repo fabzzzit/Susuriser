@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { keepLocalCopy, pick } from '@react-native-documents/picker';
 import { DocumentDirectoryPath, readDir, unlink } from '@dr.pogodin/react-native-fs';
 import { initLlama, loadLlamaModelInfo, LlamaContext } from 'llama.rn';
+import { chatWhatsApp, interpretar } from './ordenes';
 import { accion } from './acciones';
 import { actualizarClima, clima } from './clima';
 import { calcular } from './calc';
@@ -86,7 +87,7 @@ export default function App() {
       avisar('', 'Cargando modelo…');
       let carga = cargando.current.get(ruta);
       if (!carga) carga = initLlama(
-        { model: ruta, n_ctx: config.contexto, n_gpu_layers: 0, n_threads: 4, use_mlock: false },
+        { model: ruta, n_ctx: config.contexto, n_gpu_layers: 0, n_threads: 4, n_batch: 512, use_mlock: false, use_mmap: false },
         p => avisar('', `Cargando modelo… ${Math.round(p)}%`),
       );
       cargando.current.set(ruta, carga);
@@ -127,7 +128,7 @@ export default function App() {
     const base = a.Inteligencia ?? a.Amigable ?? a['Código'] ?? a['Ligero / Router']!;
     if (modo !== 'Automático') return { modelo: a[modo] ?? base, tema: '' };
     const router = a['Ligero / Router'];
-    if (!config.router || !router) return { modelo: base, tema: '' };
+    if (!config.routerModelo || !router) return { modelo: base, tema: '' };
     const ctx = await cargar(router.ruta, { ...config, contexto: 1024 }, avisar);
     avisar('', 'Analizando…');
     const ejemplos = [
@@ -161,8 +162,23 @@ export default function App() {
 
   const responder = async (historial: Mensaje[], modo: Modelo | 'Automático', config: Config, avisar: Avisar) => {
     const pregunta = historial[historial.length - 1].texto;
+    if (/^(sumire,? )?(llamame|(modo |activ[aá] (el )?)?(llamada|manos libres)|hablemos( por voz)?)$/i.test(pregunta.trim())) return '__LLAMADA__';
     const orden = await accion(pregunta);
     if (orden) return orden;
+    // Si parece un pedido, el modelo interpreta qué hay que hacer.
+    const a = archivos.current;
+    const interprete = a['Ligero / Router'] ?? a.Inteligencia ?? a.Amigable;
+    if (interprete && /abr|chat|whats|alarma|despert|llam|habl|instal|descarg|pon[eé]|quiero ver/i.test(pregunta)) {
+      cancelado.current = false;
+      const ctx = await cargar(interprete.ruta, { ...config, contexto: 1024 }, avisar);
+      avisar('', 'Entendiendo el pedido…');
+      const p = await interpretar(ctx, pregunta);
+      if (p.a === 'chat') return chatWhatsApp(p.x);
+      if (p.a === 'llamada') return '__LLAMADA__';
+      const comando: Record<string, string> = { abrir: `abrí ${p.x}`, alarma: `poné una alarma a las ${p.x}`, instalar: `instalá ${p.x}` };
+      const hecho = comando[p.a] ? await accion(comando[p.a]) : null;
+      if (hecho) return hecho;
+    }
     const tiempo = await clima(pregunta);
     if (tiempo) return tiempo;
     const cuenta = calcular(pregunta);
