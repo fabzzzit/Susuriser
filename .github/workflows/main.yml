@@ -1,0 +1,53 @@
+name: Replace repo with Sumire-Compose.zip
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Verify Sumire-Compose.zip exists
+        run: |
+          if [ ! -f "Sumire-Compose.zip" ]; then
+            echo "Error: Sumire-Compose.zip no está en la raíz del repo."
+            exit 1
+          fi
+          unzip -t "Sumire-Compose.zip" >/dev/null
+
+      - name: Delete everything except .git and Sumire-Compose.zip
+        run: |
+          find . -mindepth 1 -maxdepth 1 \
+            ! -name '.git' \
+            ! -name 'Sumire-Compose.zip' \
+            -exec rm -rf -- {} +
+
+      - name: Extract Sumire-Compose.zip and remove the zip
+        run: |
+          unzip -o "Sumire-Compose.zip" -d .
+          rm -f -- "Sumire-Compose.zip"
+
+      - name: Verify extracted content
+        run: |
+          ls -la
+          test ! -f "Sumire-Compose.zip"
+
+      - name: Commit and push replacement
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Sin cambios para commitear."
+            exit 0
+          fi
+          git commit -m "Replace repo contents from Sumire-Compose.zip"
+          git push
