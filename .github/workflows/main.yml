@@ -1,0 +1,82 @@
+name: Extraer ZIP en la raiz
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_file:
+        description: "Nombre o ruta del ZIP (ej: Sumire-v4-con-nube.zip o carpeta/archivo.zip)"
+        required: true
+        type: string
+      delete_zip:
+        description: "Borrar el ZIP despues de extraer"
+        required: false
+        type: boolean
+        default: true
+      commit_message:
+        description: "Mensaje del commit (opcional)"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Extraer y aplanar en la raiz
+        run: |
+          set -euo pipefail
+
+          RAW_INPUT="${{ inputs.zip_file }}"
+          # Quitar espacios accidentales y permitir escribir sin .zip
+          ZIP_PATH="$(echo "$RAW_INPUT" | xargs)"
+          if [ ! -f "$ZIP_PATH" ] && [ -f "${ZIP_PATH}.zip" ]; then
+            ZIP_PATH="${ZIP_PATH}.zip"
+          fi
+
+          if [ ! -f "$ZIP_PATH" ]; then
+            echo "No se encontro el archivo ZIP: $RAW_INPUT"
+            exit 1
+          fi
+
+          rm -rf _tmp_unzip
+          mkdir -p _tmp_unzip
+          unzip -q -o "$ZIP_PATH" -d _tmp_unzip -x ".github/workflows/*" "*/.github/workflows/*"
+
+          # Si adentro hay una sola carpeta (con o sin el nombre del ZIP), usamos su contenido
+          SRC_DIR="_tmp_unzip"
+          shopt -s dotglob nullglob
+          entries=(_tmp_unzip/*)
+          if [ "${#entries[@]}" -eq 1 ] && [ -d "${entries[0]}" ]; then
+            SRC_DIR="${entries[0]}"
+          fi
+
+          rsync -a --exclude='.github/workflows/' "$SRC_DIR/" ./
+          rm -rf _tmp_unzip
+
+          if [ "${{ inputs.delete_zip }}" = "true" ]; then
+            rm -f "$ZIP_PATH"
+          fi
+
+          echo "ZIP_USED=$ZIP_PATH" >> "$GITHUB_ENV"
+
+      - name: Commit y push en main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No hay cambios para commitear."
+          else
+            MSG="${{ inputs.commit_message }}"
+            if [ -z "$MSG" ]; then
+              MSG="Extraer ${ZIP_USED} en la raiz"
+            fi
+            git commit -m "$MSG"
+            git push origin HEAD:main
+          fi
