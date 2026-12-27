@@ -18,22 +18,35 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Extraer aquí (en la raíz del repo)
+      - name: Extraer y aplanar en la raiz
         run: |
           set -euo pipefail
           test -f "${{ inputs.zip_path }}"
-          unzip -o "${{ inputs.zip_path }}" -d .
-          # Opcional: si querés borrar el .zip después de extraer, descomentá la línea de abajo:
-          # rm "${{ inputs.zip_path }}"
 
-      - name: Commit y push de los archivos extraídos
+          rm -rf _tmp_unzip
+          mkdir -p _tmp_unzip
+          unzip -q -o "${{ inputs.zip_path }}" -d _tmp_unzip -x ".github/workflows/*"
+
+          # Si adentro hay una sola carpeta (ej. Sumire-v4-con-nube/), usamos su contenido
+          SRC_DIR="_tmp_unzip"
+          shopt -s dotglob nullglob
+          entries=(_tmp_unzip/*)
+          if [ "${#entries[@]}" -eq 1 ] && [ -d "${entries[0]}" ]; then
+            SRC_DIR="${entries[0]}"
+          fi
+
+          # Copiar todo directo a la raiz del repo (sin pisar .github/workflows)
+          rsync -a --exclude='.github/workflows/' "$SRC_DIR/" ./
+          rm -rf _tmp_unzip
+
+      - name: Commit y push en main
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then
-            echo "No hay cambios nuevos para subir."
+            echo "Sin cambios para commitear."
           else
-            git commit -m "Extraer ${{ inputs.zip_path }} en la raíz"
-            git push
+            git commit -m "Aplanar ${{ inputs.zip_path }} en la raiz"
+            git push origin HEAD:main
           fi
