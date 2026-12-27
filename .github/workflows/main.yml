@@ -12,23 +12,28 @@ jobs:
   unzip:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
 
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Verificar y descomprimir ZIP
+      - name: Extraer aquí (en la raíz del repo)
         run: |
           set -euo pipefail
           test -f "${{ inputs.zip_path }}"
-          mkdir -p extracted_sumire
-          unzip -q -o "${{ inputs.zip_path }}" -d extracted_sumire
-          ls -la extracted_sumire
+          unzip -o "${{ inputs.zip_path }}" -d .
+          # Opcional: si querés borrar el .zip después de extraer, descomentá la línea de abajo:
+          # rm "${{ inputs.zip_path }}"
 
-      - name: Subir carpeta descomprimida como artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Sumire-v4-extracted
-          path: extracted_sumire/
-          if-no-files-found: error
+      - name: Commit y push de los archivos extraídos
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No hay cambios nuevos para subir."
+          else
+            git commit -m "Extraer ${{ inputs.zip_path }} en la raíz"
+            git push
+          fi
