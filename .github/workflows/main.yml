@@ -1,0 +1,34 @@
+name: Unzip Sumire v4
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: "Ruta del ZIP en el repo"
+        required: true
+        default: "Sumire-v4-con-nube.zip"
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Verificar y descomprimir ZIP
+        run: |
+          set -euo pipefail
+          test -f "${{ inputs.zip_path }}"
+          mkdir -p extracted_sumire
+          unzip -q -o "${{ inputs.zip_path }}" -d extracted_sumire
+          ls -la extracted_sumire
+
+      - name: Subir carpeta descomprimida como artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sumire-v4-extracted
+          path: extracted_sumire/
+          if-no-files-found: error
